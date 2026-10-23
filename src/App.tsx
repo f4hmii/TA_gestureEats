@@ -26,7 +26,8 @@ import {
   HandFist,
   Loader2,
   AlertCircle,
-  Camera
+  Camera,
+  MapPin
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -1782,9 +1783,18 @@ export default function App() {
                         </motion.div>
                       </div>
                       <h2 className="text-6xl font-black text-stone-900 tracking-tight">Pesanan Berhasil!</h2>
-                      <div className="space-y-4 pb-4">
-                        <p className="text-stone-500 text-3xl font-bold uppercase tracking-widest">Nomor Antrean</p>
-                        <p className="text-9xl font-black text-orange-600 tracking-tighter">#420</p>
+                      
+                      {/* Pemberitahuan Pengambilan Pesanan */}
+                      <div className="bg-amber-50 border-2 border-amber-300 text-amber-950 px-8 py-4 rounded-2xl flex items-center justify-center gap-3 shadow-sm max-w-xl mx-auto">
+                        <MapPin className="w-8 h-8 text-amber-600 shrink-0" />
+                        <p className="text-2xl font-black uppercase tracking-wide">
+                          Ambil Pesanan di COWORKING Lt. 4 FIT
+                        </p>
+                      </div>
+
+                      <div className="space-y-2 pb-2">
+                        <p className="text-stone-500 text-xl font-bold uppercase tracking-widest">Nomor Antrean</p>
+                        <p className="text-6xl font-black text-orange-600 tracking-tight">#420</p>
                       </div>
 
                       <AnimatePresence mode="wait">
