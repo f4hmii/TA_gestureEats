@@ -388,6 +388,7 @@ export default function App() {
   const [orderComplete, setOrderComplete] = useState(false);
   const [showReceipt, setShowReceipt] = useState(false);
   const [lastOrderId, setLastOrderId] = useState<string>("");
+  const ENABLE_IDLE_PROMO = false; // ponytail: set true to re-enable idle promo overlay & timer
   const [isIdle, setIsIdle] = useState(false);
   const [showPromoDialog, setShowPromoDialog] = useState(false);
   const [appliedPromo, setAppliedPromo] = useState<{ type: 'voucher' | 'point', value: number, code: string } | null>(null);
@@ -614,6 +615,7 @@ export default function App() {
 
   // Idle Timer Logic
   useEffect(() => {
+    if (!ENABLE_IDLE_PROMO) return;
     let idleTimer: any;
 
     const resetIdleTimer = () => {
@@ -1090,7 +1092,7 @@ export default function App() {
 
       {/* Idle Promotion Overlay */}
       <AnimatePresence>
-        {isIdle && (
+        {ENABLE_IDLE_PROMO && isIdle && (
           <motion.div
             id="idle_screen_container"
             initial={{ opacity: 0 }}
