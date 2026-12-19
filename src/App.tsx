@@ -27,7 +27,15 @@ import {
   Loader2,
   AlertCircle,
   Camera,
-  MapPin
+  MapPin,
+  Sparkles,
+  Sun,
+  CloudSun,
+  Cloud,
+  CloudRain,
+  CloudLightning,
+  CloudFog,
+  Moon
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -36,6 +44,14 @@ import { Badge } from "@/components/ui/badge";
 import { Separator } from "@/components/ui/separator";
 import qrisBarcode from "./assets/qriz/barcode_qriz.jpeg";
 import { useHandTracking } from "./hooks/useHandTracking";
+import { useWeather } from "./hooks/useWeather";
+import { WeatherInfo } from "./api/weather";
+import {
+  getWeatherRecommendations,
+  getPairingRecommendations,
+  getWeatherHeadline,
+  Recommendation,
+} from "./lib/recommendation";
 import {
   Dialog,
   DialogContent,
@@ -353,6 +369,25 @@ const MENU_ITEMS: any[] = [
   },
 ];
 
+// Kategori virtual untuk rekomendasi (bukan kategori dari API)
+const RECOMMENDATION_CATEGORY = "Rekomendasi";
+
+// Kategori yang terbuka saat kiosk pertama kali dimuat.
+// Ganti ke RECOMMENDATION_CATEGORY agar kiosk langsung membuka halaman Rekomendasi.
+const DEFAULT_CATEGORY: string = "Semua";
+
+const WeatherIcon = ({ weather, className }: { weather: WeatherInfo | null; className?: string }) => {
+  if (!weather) return <CloudSun className={className} />;
+  const c = weather.weatherCode;
+  if (c >= 95) return <CloudLightning className={className} />;
+  if ((c >= 51 && c <= 67) || (c >= 80 && c <= 82)) return <CloudRain className={className} />;
+  if (c === 45 || c === 48) return <CloudFog className={className} />;
+  if (c === 3) return <Cloud className={className} />;
+  if (c <= 2 && !weather.isDay) return <Moon className={className} />;
+  if (c === 0) return <Sun className={className} />;
+  return <CloudSun className={className} />;
+};
+
 const GESTURE_GUIDE = [
   {
     id: 'point',
@@ -383,6 +418,7 @@ export default function App() {
   const [activeCategory, setActiveCategory] = useState<string>('');
   const [selectedOutlet, setSelectedOutlet] = useState<'ngolab' | 'coworking'>('ngolab');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const weather = useWeather();
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [checkoutStep, setCheckoutStep] = useState<'details' | 'payment'>('details');
@@ -495,8 +531,8 @@ export default function App() {
           first = false;
           // Ekstrak kategori unik dari data API dan tambahkan "Semua" di awal
           const cats = Array.from(new Set(data.map(m => normalizeCategoryName(m.category)).filter(Boolean)));
-          setDynamicCategories(["Semua", ...cats]);
-          setActiveCategory("Semua");
+          setDynamicCategories(["Semua", RECOMMENDATION_CATEGORY, ...cats]);
+          setActiveCategory(DEFAULT_CATEGORY);
         }
       } catch (error) {
         console.error("[Menu] Gagal mengambil menu:", error);
@@ -684,17 +720,55 @@ export default function App() {
     return () => document.removeEventListener('thumbsup', handleThumbsUp);
   }, [isCheckoutOpen, cart.length]);
 
-  const filteredItems = useMemo(() =>
+  // Rekomendasi menu berdasarkan cuaca (dihitung ulang tiap jam berganti / cuaca / menu berubah)
+  const currentHour = currentTime.getHours();
+  const weatherRecs = useMemo(() =>
+    getWeatherRecommendations(
+      menuItems.filter(item => !item.outlet || item.outlet.toLowerCase() === selectedOutlet),
+      weather,
+      isMenuAvailable,
+    ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [menuItems, weather, selectedOutlet, currentHour]
+  );
+  // Rekomendasi pendamping berdasarkan isi keranjang
+  const pairingRecs = useMemo(() =>
+    getPairingRecommendations(
+      cart,
+      menuItems.filter(item => !item.outlet || item.outlet.toLowerCase() === selectedOutlet),
+      weather,
+      isMenuAvailable,
+    ),
+    [cart, menuItems, weather, selectedOutlet]
+  );
+
+  // Info rekomendasi per menu untuk menandai kartu. Pendamping (sesuai keranjang) diprioritaskan di atas cuaca.
+  const recommendationInfo = useMemo(() => {
+    const map = new Map<string, { reason: string; kind: 'pendamping' | 'cuaca' }>();
+    weatherRecs.forEach(r => map.set(String(r.item.id), { reason: r.reason, kind: 'cuaca' }));
+    pairingRecs.forEach(r => map.set(String(r.item.id), { reason: r.reason, kind: 'pendamping' }));
+    return map;
+  }, [weatherRecs, pairingRecs]);
+
+  const isRecommendationView = activeCategory === RECOMMENDATION_CATEGORY;
+
+  // Kategori Rekomendasi: pendamping keranjang dulu, lalu rekomendasi cuaca (tanpa duplikat).
+  // Kategori lain: urutan menu tetap (tidak diurutkan ulang) supaya kartu tidak berpindah
+  // di bawah kursor gesture saat isi keranjang berubah — rekomendasi hanya ditandai.
+  const filteredItems = useMemo(() => isRecommendationView
+    ? [...pairingRecs, ...weatherRecs]
+        .map(r => r.item)
+        .filter((item, i, arr) => arr.findIndex(x => String(x.id) === String(item.id)) === i) :
     menuItems.filter(item => {
       const matchCategory = !activeCategory || activeCategory.toLowerCase() === 'semua' || normalizeCategoryName(item.category).toLowerCase() === activeCategory.toLowerCase();
       const matchOutlet = !item.outlet || item.outlet.toLowerCase() === selectedOutlet;
       return matchCategory && matchOutlet;
     }),
-    [activeCategory, selectedOutlet, menuItems]
+    [activeCategory, selectedOutlet, menuItems, isRecommendationView, weatherRecs, pairingRecs]
   );
 
   const cartTotal = useMemo(() =>
-    cart.reduce((sum, item) => sum + parseFloat(item.price) * item.quantity, 0),
+    cart.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0),
     [cart]
   );
 
@@ -935,11 +1009,11 @@ export default function App() {
     });
   };
 
-  const removeFromCart = (id: string) => {
+  const removeFromCart = (id: string | number) => {
     setCart(prev => prev.filter(i => i.id !== id));
   };
 
-  const updateQuantity = (id: string, delta: number) => {
+  const updateQuantity = (id: string | number, delta: number) => {
     setCart(prev => prev.map(i => {
       if (i.id === id) {
         const newQty = Math.max(1, i.quantity + delta);
@@ -974,7 +1048,7 @@ export default function App() {
       let failed: { outlet: string, message: string } | null = null;
 
       for (const [outlet, items] of groups) {
-        const groupTotal = items.reduce((sum, item) => sum + parseFloat(item.price as any) * item.quantity, 0);
+        const groupTotal = items.reduce((sum, item) => sum + Number(item.price as any) * item.quantity, 0);
         const isLast = outlet === groups[groups.length - 1][0];
         // Diskon promo dibagi proporsional; grup terakhir menyerap sisa pembulatan
         const allocated = isLast
@@ -1174,7 +1248,7 @@ export default function App() {
                   {GESTURE_GUIDE.map((g) => (
                     <div key={g.id} className="flex flex-col items-center gap-2 opacity-40">
                       <div className="p-3 bg-white/10 rounded-xl border border-white/20">
-                        {React.cloneElement(g.icon as React.ReactElement, { className: "w-5 h-5 text-white" })}
+                        {React.cloneElement(g.icon as React.ReactElement<{ className?: string }>, { className: "w-5 h-5 text-white" })}
                       </div>
                     </div>
                   ))}
@@ -1227,6 +1301,7 @@ export default function App() {
                 const getCategoryIcon = (categoryName: string) => {
                   const name = categoryName.toLowerCase();
                   if (name === 'semua') return <ShoppingBasket className="w-8 h-8" />;
+                  if (categoryName === RECOMMENDATION_CATEGORY) return <Sparkles className="w-8 h-8" />;
                   if (name === 'minuman') return <Coffee className="w-8 h-8" />;
                   if (name === 'es krim' || name === 'eskrim' || name === 'dessert') return <IceCream className="w-8 h-8" />;
                   if (name === 'tambahan' || name === 'cemilan' || name === 'snack') return <Plus className="w-8 h-8" />;
@@ -1272,6 +1347,21 @@ export default function App() {
             </div>
 
             <div className="flex items-center gap-6" title="Kelola menu dari server, bukan dari Kiosk">
+              <button
+                onClick={() => setActiveCategory(RECOMMENDATION_CATEGORY)}
+                className="flex items-center gap-3 bg-orange-50 hover:bg-orange-100 border border-orange-100 rounded-2xl px-4 py-2 transition-colors"
+                title="Lihat rekomendasi sesuai cuaca"
+              >
+                <WeatherIcon weather={weather} className="w-[clamp(24px,2.5vw,40px)] h-[clamp(24px,2.5vw,40px)] text-orange-600" />
+                <div className="flex flex-col items-start leading-none">
+                  <span className="text-[clamp(1rem,1.6vw,1.75rem)] font-black text-stone-900 tracking-tight">
+                    {weather ? `${Math.round(weather.temperature)}°C` : '--°C'}
+                  </span>
+                  <span className="text-[10px] font-bold uppercase tracking-widest text-stone-500 mt-1">
+                    {weather ? `${weather.label} · ${weather.location}` : 'Memuat cuaca'}
+                  </span>
+                </div>
+              </button>
               <div className="flex flex-col items-end rounded-2xl px-4 py-2">
                 <p className="text-xs text-stone-400 font-black uppercase tracking-[0.2em] leading-none mb-1.5">
                   {currentTime.toLocaleDateString('id-ID', { weekday: 'long', day: 'numeric', month: 'short' })}
@@ -1296,7 +1386,7 @@ export default function App() {
               {GESTURE_GUIDE.map((g) => (
                 <div key={g.id} className="flex items-center gap-4 shrink-0">
                   <div className="p-1.5 bg-white/10 rounded-lg">
-                    {React.cloneElement(g.icon as React.ReactElement, { className: "w-4 h-4 text-white" })}
+                    {React.cloneElement(g.icon as React.ReactElement<{ className?: string }>, { className: "w-4 h-4 text-white" })}
                   </div>
                   <div className="flex flex-col">
                     <span className="text-xs font-black uppercase tracking-wider">{g.name}</span>
@@ -1325,10 +1415,33 @@ export default function App() {
                   </div>
                 </div>
 
+                {isRecommendationView && (
+                  <div className="flex items-center gap-6 bg-gradient-to-r from-orange-600 to-amber-500 text-white rounded-[32px] p-[clamp(16px,2vw,32px)] shadow-xl shadow-orange-100">
+                    <div className="bg-white/20 rounded-3xl p-4 shrink-0">
+                      <WeatherIcon weather={weather} className="w-[clamp(40px,4vw,72px)] h-[clamp(40px,4vw,72px)]" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs font-black uppercase tracking-[0.2em] text-white/80">
+                        {weather
+                          ? `Cuaca ${weather.location} · ${weather.label} · ${Math.round(weather.temperature)}°C`
+                          : 'Data cuaca belum tersedia'}
+                      </p>
+                      <p className="text-[clamp(1.1rem,2vw,2rem)] font-black tracking-tight leading-tight mt-2">
+                        {getWeatherHeadline(weather)}
+                      </p>
+                    </div>
+                  </div>
+                )}
+
+                {isRecommendationView && filteredItems.length === 0 && (
+                  <p className="text-center text-stone-400 font-bold py-16">Belum ada menu yang cocok untuk direkomendasikan.</p>
+                )}
+
                 <div className="grid grid-cols-3 gap-6">
                   <AnimatePresence mode="popLayout">
                     {filteredItems.map((item) => {
                       const habis = !isMenuAvailable(item);
+                      const rec = habis ? undefined : recommendationInfo.get(String(item.id));
                       return (
                       <motion.div
                         key={item.id}
@@ -1340,7 +1453,8 @@ export default function App() {
                         <Card
                           className={cn(
                             "rounded-3xl overflow-hidden border-none shadow-sm transition-shadow bg-white group h-full flex flex-col p-0",
-                            habis ? "cursor-not-allowed opacity-60" : "hover:shadow-md cursor-pointer"
+                            habis ? "cursor-not-allowed opacity-60" : "hover:shadow-md cursor-pointer",
+                            rec && "ring-4 ring-orange-400 bg-gradient-to-b from-orange-50 to-amber-50 shadow-lg shadow-orange-100"
                           )}
                           onClick={() => !habis && setSelectedItem(item)}
                         >
@@ -1361,6 +1475,22 @@ export default function App() {
                                   <span className="absolute inset-0 flex items-center justify-center text-white text-[clamp(1rem,1.6vw,1.75rem)] font-black uppercase tracking-[0.2em] drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
                                     Habis
                                   </span>
+                                </>
+                              )}
+                              {rec && (
+                                <>
+                                  <div className="absolute top-0 right-0 flex items-center gap-1.5 bg-gradient-to-r from-orange-600 to-amber-500 text-white rounded-bl-2xl px-4 py-2 shadow-lg text-xs font-black uppercase tracking-widest">
+                                    {rec.kind === 'cuaca'
+                                      ? <WeatherIcon weather={weather} className="w-4 h-4" />
+                                      : <Sparkles className="w-4 h-4" />}
+                                    {rec.kind === 'cuaca' ? 'Rekomendasi Cuaca' : 'Cocok Buat Pesananmu'}
+                                  </div>
+                                  <div className="absolute bottom-2 left-2 right-2 flex">
+                                    <span className="flex items-center gap-1.5 bg-white/95 text-orange-600 rounded-xl px-3 py-1.5 shadow-md text-[11px] font-black uppercase tracking-wider max-w-full truncate">
+                                      <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                                      <span className="truncate">{rec.reason}</span>
+                                    </span>
+                                  </div>
                                 </>
                               )}
                               {item.outlet && (
@@ -1387,7 +1517,7 @@ export default function App() {
                                   </p>
                                 </div>
                                 <span className="shrink-0 self-start font-black text-[clamp(20px,1.8vw,28px)] leading-none text-orange-600 tracking-tight whitespace-nowrap">
-                                  Rp {parseFloat(item.price).toLocaleString('id-ID')}
+                                  Rp {Number(item.price).toLocaleString('id-ID')}
                                 </span>
                               </div>
                               <Button
@@ -1478,7 +1608,7 @@ export default function App() {
                       </div>
                       <div className="flex flex-col justify-center flex-1 min-w-0 pr-1">
                         <p className="text-[clamp(12px,1.2vw,18px)] font-black text-stone-800 truncate uppercase tracking-tight leading-tight">{item.name}</p>
-                        <p className="text-[clamp(11px,1vw,16px)] text-orange-600 font-bold mt-1">Rp {(parseFloat(item.price) * item.quantity).toLocaleString('id-ID')}</p>
+                        <p className="text-[clamp(11px,1vw,16px)] text-orange-600 font-bold mt-1">Rp {(Number(item.price) * item.quantity).toLocaleString('id-ID')}</p>
 
                         <div className="flex items-center gap-3 mt-3 bg-white rounded-xl p-1.5 border border-stone-200/50 w-max shadow-sm">
                           <button
@@ -1560,7 +1690,7 @@ export default function App() {
                   </p>
 
                   <div className="text-5xl font-black text-stone-900 italic tracking-tighter">
-                    Rp {parseFloat(selectedItem.price).toLocaleString('id-ID')}
+                    Rp {Number(selectedItem.price).toLocaleString('id-ID')}
                   </div>
                 </div>
 
@@ -1620,7 +1750,7 @@ export default function App() {
                               </div>
                               <div className="min-w-0">
                                 <p className="text-xl font-black text-stone-800 uppercase tracking-tight leading-tight truncate">{item.name}</p>
-                                <p className="text-base text-stone-500 font-bold mt-1">Rp {parseFloat(item.price).toLocaleString('id-ID')}</p>
+                                <p className="text-base text-stone-500 font-bold mt-1">Rp {Number(item.price).toLocaleString('id-ID')}</p>
                               </div>
                               <div className="flex items-center gap-3 bg-white rounded-[16px] p-1.5 border-2 border-stone-200 w-max shadow-sm shrink-0 h-max">
                                 <button
@@ -1646,7 +1776,7 @@ export default function App() {
                               </div>
                               <div className="w-48 text-right shrink-0">
                                 <span className="text-stone-400 font-black uppercase tracking-[0.15em] text-[10px] block mb-1">Subtotal</span>
-                                <p className="text-2xl font-black text-orange-600">Rp {(parseFloat(item.price) * item.quantity).toLocaleString('id-ID')}</p>
+                                <p className="text-2xl font-black text-orange-600">Rp {(Number(item.price) * item.quantity).toLocaleString('id-ID')}</p>
                               </div>
                             </div>
                           ))}
@@ -1844,9 +1974,9 @@ export default function App() {
                                 <div key={item.id} className="flex justify-between items-center group">
                                   <div>
                                     <p className="font-bold text-2xl text-stone-800 group-hover:text-orange-600 transition-colors uppercase">{item.name}</p>
-                                    <p className="text-lg text-stone-400 mt-1">{item.quantity}x Rp {parseFloat(item.price).toLocaleString('id-ID')}</p>
+                                    <p className="text-lg text-stone-400 mt-1">{item.quantity}x Rp {Number(item.price).toLocaleString('id-ID')}</p>
                                   </div>
-                                  <p className="font-black text-2xl text-stone-900">Rp {(parseFloat(item.price) * item.quantity).toLocaleString('id-ID')}</p>
+                                  <p className="font-black text-2xl text-stone-900">Rp {(Number(item.price) * item.quantity).toLocaleString('id-ID')}</p>
                                 </div>
                               ))}
                             </div>

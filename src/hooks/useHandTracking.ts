@@ -171,7 +171,10 @@ export const useHandTracking = () => {
             // Trigger click
             const el = document.elementFromPoint(smoothedCursorRef.current.x, smoothedCursorRef.current.y);
             if (el instanceof HTMLElement || el instanceof SVGElement) {
-              el.click();
+              // SVGElement (mis. ikon di dalam tombol) tidak punya .click(),
+              // jadi kirim event click yang bubble ke tombol induknya.
+              if (el instanceof HTMLElement) el.click();
+              else el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
               cursorRef.current.style.filter = "brightness(0.5)";
             }
           } else if (!isFist && isPinchedRef.current) {
